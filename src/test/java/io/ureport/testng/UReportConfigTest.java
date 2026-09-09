@@ -17,6 +17,7 @@ class UReportConfigTest {
         System.clearProperty("ureport.batchSize");
         System.clearProperty("ureport.saveRelations");
         System.clearProperty("ureport.includeSteps");
+        System.clearProperty("ureport.stepsOnFailOnly");
         System.clearProperty("ureport.team");
         System.clearProperty("ureport.outputFile");
     }
@@ -66,6 +67,7 @@ class UReportConfigTest {
         assertEquals(50, config.batchSize);
         assertTrue(config.saveRelations);
         assertTrue(config.includeSteps);
+        assertTrue(config.stepsOnFailOnly);
         assertNull(config.team);
         assertNull(config.outputFile);
     }
@@ -92,6 +94,14 @@ class UReportConfigTest {
         System.setProperty("ureport.includeSteps", "false");
         UReportConfig config = new UReportConfig();
         assertFalse(config.includeSteps);
+    }
+
+    @Test
+    void stepsOnFailOnlyFalse_parsed() {
+        setAllRequired();
+        System.setProperty("ureport.stepsOnFailOnly", "false");
+        UReportConfig config = new UReportConfig();
+        assertFalse(config.stepsOnFailOnly);
     }
 
     @Test

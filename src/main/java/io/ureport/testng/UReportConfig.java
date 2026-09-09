@@ -29,6 +29,7 @@ public class UReportConfig {
     public final boolean saveRelations;
     public final String outputFile;
     public final boolean includeSteps;
+    public final boolean stepsOnFailOnly;
     public final boolean autoDetectPlatform;
 
     public UReportConfig() {
@@ -71,6 +72,9 @@ public class UReportConfig {
 
         String is = get(props, "ureport.includeSteps");
         includeSteps = (is == null) || Boolean.parseBoolean(is);
+
+        String sof = get(props, "ureport.stepsOnFailOnly");
+        stepsOnFailOnly = (sof == null) || Boolean.parseBoolean(sof);
     }
 
     private Properties loadProperties() {

@@ -14,6 +14,8 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+@SuppressWarnings("unchecked")
+
 /**
  * Unit tests for UReportListener helpers that don't require a live TestNG suite.
  * Private methods accessed via reflection; ITestResult/ITestNGMethod mocked with Mockito.
@@ -33,6 +35,28 @@ class UReportListenerUnitTest {
 
     static void unannotatedMethod() {}
 
+    @UReport(uid = "TC-META-001")
+    @UReportMeta(key = "jira", values = "AUTH-42")
+    static void singleMetaMethod() {}
+
+    @UReport(uid = "TC-META-002")
+    @UReportMeta(key = "jira", values = {"AUTH-42", "AUTH-43"})
+    static void multiValueMetaMethod() {}
+
+    @UReport(uid = "TC-META-003")
+    @UReportMeta(key = "jira", values = "AUTH-42")
+    @UReportMeta(key = "jira", values = "AUTH-43")
+    static void repeatableMetaMethod() {}
+
+    @UReport(uid = "TC-META-004")
+    @UReportMeta(key = "jira", values = "AUTH-42")
+    @UReportMeta(key = "sprint", values = "Q3-2026")
+    static void multiKeyMetaMethod() {}
+
+    @UReport(uid = "TC-META-005")
+    @UReportMeta(key = "tags", values = "should-be-ignored")
+    static void reservedKeyMetaMethod() {}
+
     // ── Setup / teardown ──────────────────────────────────────────────────────
 
     @BeforeEach
@@ -51,7 +75,7 @@ class UReportListenerUnitTest {
 
         buildTestPayloadMethod = UReportListener.class.getDeclaredMethod(
                 "buildTestPayload", ITestResult.class, String.class, UReportConfig.class,
-                List.class, Set.class);
+                List.class, Set.class, Map.class);
         buildTestPayloadMethod.setAccessible(true);
 
         setAllRequired();
@@ -109,9 +133,8 @@ class UReportListenerUnitTest {
     void statusMapping_success_notRetried_isPass() throws Exception {
         UReportConfig config = new UReportConfig();
         ITestResult result = mockResult("com.example.T", "t1", ITestResult.SUCCESS, null);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "build1", config, List.of(), Set.of());
+                listener, result, "build1", config, List.of(), Set.of(), Map.of());
         assertEquals("PASS", payload.get("status"));
         assertEquals(false, payload.get("is_rerun"));
     }
@@ -121,9 +144,8 @@ class UReportListenerUnitTest {
         UReportConfig config = new UReportConfig();
         ITestResult result = mockResult("com.example.T", "t1", ITestResult.SUCCESS, null);
         Set<String> retried = new HashSet<>(Set.of("com.example.T#t1"));
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "build1", config, List.of(), retried);
+                listener, result, "build1", config, List.of(), retried, Map.of());
         assertEquals("RERUN_PASS", payload.get("status"));
         assertEquals(true, payload.get("is_rerun"));
     }
@@ -133,9 +155,8 @@ class UReportListenerUnitTest {
         UReportConfig config = new UReportConfig();
         Throwable t = new AssertionError("expected true but was false");
         ITestResult result = mockResult("com.example.T", "t1", ITestResult.FAILURE, t);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "build1", config, List.of(), Set.of());
+                listener, result, "build1", config, List.of(), Set.of(), Map.of());
         assertEquals("FAIL", payload.get("status"));
     }
 
@@ -144,9 +165,8 @@ class UReportListenerUnitTest {
         UReportConfig config = new UReportConfig();
         ITestResult result = mockResult("com.example.T", "t1",
                 ITestResult.SUCCESS_PERCENTAGE_FAILURE, null);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "build1", config, List.of(), Set.of());
+                listener, result, "build1", config, List.of(), Set.of(), Map.of());
         assertEquals("FAIL", payload.get("status"));
     }
 
@@ -154,9 +174,8 @@ class UReportListenerUnitTest {
     void statusMapping_skip_isSkip() throws Exception {
         UReportConfig config = new UReportConfig();
         ITestResult result = mockResult("com.example.T", "t1", ITestResult.SKIP, null);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "build1", config, List.of(), Set.of());
+                listener, result, "build1", config, List.of(), Set.of(), Map.of());
         assertEquals("SKIP", payload.get("status"));
         assertEquals(false, payload.get("is_rerun"));
     }
@@ -169,9 +188,8 @@ class UReportListenerUnitTest {
         Method m = UReportListenerUnitTest.class.getDeclaredMethod("annotatedMethod");
         ITestResult result = mockResultWithMethod("com.example.T", "annotatedMethod",
                 ITestResult.SUCCESS, null, m);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "b1", config, List.of(), Set.of());
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
         assertEquals("TC-001", payload.get("uid"));
     }
 
@@ -181,9 +199,8 @@ class UReportListenerUnitTest {
         Method m = UReportListenerUnitTest.class.getDeclaredMethod("unannotatedMethod");
         ITestResult result = mockResultWithMethod("com.example.T", "unannotatedMethod",
                 ITestResult.SUCCESS, null, m);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "b1", config, List.of(), Set.of());
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
         assertEquals("com.example.T#unannotatedMethod", payload.get("uid"));
     }
 
@@ -193,12 +210,9 @@ class UReportListenerUnitTest {
         Method m = UReportListenerUnitTest.class.getDeclaredMethod("annotatedMethod");
         ITestResult result = mockResultWithMethod("com.example.T", "annotatedMethod",
                 ITestResult.SUCCESS, null, m);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "b1", config, List.of(), Set.of());
-        @SuppressWarnings("unchecked")
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
         Map<String, Object> info = (Map<String, Object>) payload.get("info");
-        @SuppressWarnings("unchecked")
         List<String> tags = (List<String>) info.get("tags");
         assertTrue(tags.contains("smoke"));
         assertTrue(tags.contains("auth"));
@@ -212,12 +226,9 @@ class UReportListenerUnitTest {
         // groups: smoke, regression  →  merged deduped: smoke, auth, regression
         ITestResult result = mockResultWithMethod("com.example.T", "annotatedMethod",
                 ITestResult.SUCCESS, null, m, new String[]{"smoke", "regression"});
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "b1", config, List.of(), Set.of());
-        @SuppressWarnings("unchecked")
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
         Map<String, Object> info = (Map<String, Object>) payload.get("info");
-        @SuppressWarnings("unchecked")
         List<String> tags = (List<String>) info.get("tags");
         assertEquals(3, tags.size(), "Expected 3 deduped tags but got: " + tags);
         assertTrue(tags.contains("smoke"));
@@ -231,10 +242,8 @@ class UReportListenerUnitTest {
         Method m = UReportListenerUnitTest.class.getDeclaredMethod("annotatedMethod");
         ITestResult result = mockResultWithMethod("com.example.T", "annotatedMethod",
                 ITestResult.SUCCESS, null, m);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "b1", config, List.of(), Set.of());
-        @SuppressWarnings("unchecked")
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
         Map<String, Object> info = (Map<String, Object>) payload.get("info");
         assertTrue(((List<?>) info.get("components")).contains("Auth"));
         assertTrue(((List<?>) info.get("teams")).contains("backend"));
@@ -247,10 +256,8 @@ class UReportListenerUnitTest {
         UReportConfig config = new UReportConfig();
         Throwable t = new AssertionError("expected 1 but got 2");
         ITestResult result = mockResult("com.example.T", "t1", ITestResult.FAILURE, t);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "b1", config, List.of(), Set.of());
-        @SuppressWarnings("unchecked")
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
         Map<String, Object> failure = (Map<String, Object>) payload.get("failure");
         assertNotNull(failure, "failure block must be present");
         assertEquals("expected 1 but got 2", failure.get("error_message"));
@@ -261,9 +268,8 @@ class UReportListenerUnitTest {
     void failureInfo_absentWhenNoThrowable() throws Exception {
         UReportConfig config = new UReportConfig();
         ITestResult result = mockResult("com.example.T", "t1", ITestResult.SUCCESS, null);
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
-                listener, result, "b1", config, List.of(), Set.of());
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
         assertFalse(payload.containsKey("failure"), "failure block must be absent on success");
     }
 
@@ -272,7 +278,6 @@ class UReportListenerUnitTest {
     @Test
     void buildBuildPayload_requiredFieldsPresent() throws Exception {
         UReportConfig config = new UReportConfig();
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildBuildPayloadMethod.invoke(
                 listener, config, System.currentTimeMillis());
         assertEquals("MyProduct", payload.get("product"));
@@ -284,7 +289,6 @@ class UReportListenerUnitTest {
     @Test
     void buildBuildPayload_optionalOmittedWhenNull() throws Exception {
         UReportConfig config = new UReportConfig();
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildBuildPayloadMethod.invoke(
                 listener, config, System.currentTimeMillis());
         assertFalse(payload.containsKey("team"),    "team must be absent when null");
@@ -298,7 +302,6 @@ class UReportListenerUnitTest {
         System.setProperty("ureport.browser", "chrome");
         System.setProperty("ureport.stage",   "staging");
         UReportConfig config = new UReportConfig();
-        @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) buildBuildPayloadMethod.invoke(
                 listener, config, System.currentTimeMillis());
         assertEquals("backend", payload.get("team"));
@@ -326,15 +329,179 @@ class UReportListenerUnitTest {
         Field passedField = UReportListener.class.getDeclaredField("listenerPassedKeys");
         passedField.setAccessible(true);
 
-        @SuppressWarnings("unchecked")
         Set<String> failed = (Set<String>) failedField.get(listener);
-        @SuppressWarnings("unchecked")
         Set<String> passed = (Set<String>) passedField.get(listener);
         Set<String> retried = new HashSet<>(failed);
         retried.retainAll(passed);
 
         assertTrue(retried.contains("com.T#t1"),   "t1 should be retried");
         assertFalse(retried.contains("com.T#t2"),  "t2 was never failed");
+    }
+
+    // ── @UReportMeta static annotation ───────────────────────────────────────
+
+    @Test
+    void meta_singleValue_storedAsString() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("singleMetaMethod");
+        ITestResult result = mockResultWithMethod("com.T", "singleMetaMethod", ITestResult.SUCCESS, null, m);
+        Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
+        Map<String, Object> info = (Map<String, Object>) payload.get("info");
+        assertEquals("AUTH-42", info.get("jira"), "single value must be stored as plain String");
+    }
+
+    @Test
+    void meta_multipleValuesInOneAnnotation_storedAsList() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("multiValueMetaMethod");
+        ITestResult result = mockResultWithMethod("com.T", "multiValueMetaMethod", ITestResult.SUCCESS, null, m);
+        Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
+        Map<String, Object> info = (Map<String, Object>) payload.get("info");
+        List<String> jira = (List<String>) info.get("jira");
+        assertEquals(List.of("AUTH-42", "AUTH-43"), jira, "multiple values must be stored as List");
+    }
+
+    @Test
+    void meta_repeatableAnnotationSameKey_accumulated() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("repeatableMetaMethod");
+        ITestResult result = mockResultWithMethod("com.T", "repeatableMetaMethod", ITestResult.SUCCESS, null, m);
+        Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
+        Map<String, Object> info = (Map<String, Object>) payload.get("info");
+        List<String> jira = (List<String>) info.get("jira");
+        assertEquals(List.of("AUTH-42", "AUTH-43"), jira, "repeated annotations must accumulate");
+    }
+
+    @Test
+    void meta_differentKeys_storedSeparately() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("multiKeyMetaMethod");
+        ITestResult result = mockResultWithMethod("com.T", "multiKeyMetaMethod", ITestResult.SUCCESS, null, m);
+        Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
+        Map<String, Object> info = (Map<String, Object>) payload.get("info");
+        assertEquals("AUTH-42", info.get("jira"));
+        assertEquals("Q3-2026", info.get("sprint"));
+    }
+
+    @Test
+    void meta_reservedKeyIgnored() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("reservedKeyMetaMethod");
+        ITestResult result = mockResultWithMethod("com.T", "reservedKeyMetaMethod", ITestResult.SUCCESS, null, m);
+        Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, result, "b1", config, List.of(), Set.of(), Map.of());
+        Map<String, Object> info = (Map<String, Object>) payload.get("info");
+        // tags field must not be overwritten by the @UReportMeta with key="tags"
+        assertFalse(info.containsKey("tags") && "should-be-ignored".equals(info.get("tags")),
+                "reserved key 'tags' must not be overwritten by @UReportMeta");
+    }
+
+    // ── UReportInfo runtime ───────────────────────────────────────────────────
+
+    @Test
+    void runtimeInfo_singleValue_storedAsString() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("unannotatedMethod");
+        ITestResult result = mockResultWithMethod("com.T", "unannotatedMethod", ITestResult.SUCCESS, null, m);
+
+        Map<String, List<String>> runtimeInfo = Map.of("jira", List.of("AUTH-99"));
+        Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, result, "b1", config, List.of(), Set.of(), runtimeInfo);
+        Map<String, Object> info = (Map<String, Object>) payload.get("info");
+        assertEquals("AUTH-99", info.get("jira"));
+    }
+
+    @Test
+    void runtimeInfo_multipleValues_storedAsList() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("unannotatedMethod");
+        ITestResult result = mockResultWithMethod("com.T", "unannotatedMethod", ITestResult.SUCCESS, null, m);
+
+        Map<String, List<String>> runtimeInfo = Map.of("jira", List.of("AUTH-10", "AUTH-11"));
+        Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, result, "b1", config, List.of(), Set.of(), runtimeInfo);
+        Map<String, Object> info = (Map<String, Object>) payload.get("info");
+        assertEquals(List.of("AUTH-10", "AUTH-11"), info.get("jira"));
+    }
+
+    @Test
+    void runtimeInfo_mergedWithStaticMeta_accumulated() throws Exception {
+        UReportConfig config = new UReportConfig();
+        // singleMetaMethod has @UReportMeta(key="jira", values="AUTH-42")
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("singleMetaMethod");
+        ITestResult result = mockResultWithMethod("com.T", "singleMetaMethod", ITestResult.SUCCESS, null, m);
+
+        Map<String, List<String>> runtimeInfo = Map.of("jira", List.of("AUTH-99"));
+        Map<String, Object> payload = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, result, "b1", config, List.of(), Set.of(), runtimeInfo);
+        Map<String, Object> info = (Map<String, Object>) payload.get("info");
+        // AUTH-42 (static) + AUTH-99 (runtime) → list
+        List<String> jira = (List<String>) info.get("jira");
+        assertTrue(jira.contains("AUTH-42"), "static value must be present");
+        assertTrue(jira.contains("AUTH-99"), "runtime value must be present");
+        assertEquals(2, jira.size());
+    }
+
+    @Test
+    void runtimeInfo_capturedViaOnTestSuccess() {
+        // Verify UReportInfo.add() values are captured when listener fires onTestSuccess
+        UReportInfo.add("sprint", "Q3-2026");
+        ITestResult result = mockResult("com.T", "t1", ITestResult.SUCCESS, null);
+        listener.onTestSuccess(result);
+
+        // consumeInfo should now be empty (already drained by captureSteps)
+        assertTrue(UReportInfo.consumeInfo().isEmpty(), "consumeInfo must be empty after capture");
+    }
+
+    @Test
+    void runtimeInfo_consumeInfoClearsThreadLocal() {
+        UReportInfo.add("key1", "val1");
+        UReportInfo.add("key1", "val2");
+        Map<String, List<String>> first = UReportInfo.consumeInfo();
+        assertEquals(List.of("val1", "val2"), first.get("key1"));
+
+        // Second consume must be empty
+        Map<String, List<String>> second = UReportInfo.consumeInfo();
+        assertTrue(second.isEmpty(), "ThreadLocal must be cleared after consumeInfo");
+    }
+
+    // ── Customs in relation payload ───────────────────────────────────────────
+
+    @Test
+    void relation_customsIncludedFromMeta() throws Exception {
+        Method buildRelation = UReportListener.class.getDeclaredMethod(
+                "buildRelationPayload", String.class, ITestResult.class, UReportConfig.class, Map.class);
+        buildRelation.setAccessible(true);
+
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("multiKeyMetaMethod");
+        ITestResult result = mockResultWithMethod("com.T", "multiKeyMetaMethod", ITestResult.SUCCESS, null, m);
+
+        Map<String, Object> rel = (Map<String, Object>) buildRelation.invoke(
+                listener, "TC-META-004", result, config, Map.of());
+        Map<String, Object> customs = (Map<String, Object>) rel.get("customs");
+        assertNotNull(customs, "customs must be present");
+        assertEquals("AUTH-42", customs.get("jira"));
+        assertEquals("Q3-2026", customs.get("sprint"));
+    }
+
+    @Test
+    void relation_customsAbsentWhenNoMeta() throws Exception {
+        Method buildRelation = UReportListener.class.getDeclaredMethod(
+                "buildRelationPayload", String.class, ITestResult.class, UReportConfig.class, Map.class);
+        buildRelation.setAccessible(true);
+
+        UReportConfig config = new UReportConfig();
+        Method m = UReportListenerUnitTest.class.getDeclaredMethod("annotatedMethod");
+        ITestResult result = mockResultWithMethod("com.T", "annotatedMethod", ITestResult.SUCCESS, null, m);
+
+        Map<String, Object> rel = (Map<String, Object>) buildRelation.invoke(
+                listener, "TC-001", result, config, Map.of());
+        assertFalse(rel.containsKey("customs"), "customs must be absent when no @UReportMeta");
     }
 
     // ── Mock helpers ──────────────────────────────────────────────────────────

@@ -28,6 +28,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+import static java.util.Arrays.asList;
+
 /**
  * TestNG listener that ships test results to UReport.
  *
@@ -52,6 +54,18 @@ public class UReportListener implements IReporter, ITestListener {
      */
     private final Map<ITestResult, List<UReportSteps.StepRecord>> stepsByResult =
             new ConcurrentHashMap<>();
+
+    /**
+     * Custom info captured from {@link UReportInfo} immediately after each test runs.
+     * Keyed by ITestResult to survive parallel execution.
+     */
+    private final Map<ITestResult, Map<String, List<String>>> infoByResult =
+            new ConcurrentHashMap<>();
+
+    /** Info keys that have dedicated top-level fields — must not be overwritten by customs. */
+    private static final Set<String> RESERVED_INFO_KEYS = new HashSet<>(asList(
+            "tags", "components", "teams", "duration", "file", "path", "quickInfo"
+    ));
 
     /**
      * Keys that had at least one failure callback — populated by {@link #onTestFailure} and
@@ -95,6 +109,7 @@ public class UReportListener implements IReporter, ITestListener {
 
     private void captureSteps(ITestResult result) {
         stepsByResult.put(result, UReportSteps.consumeSteps());
+        infoByResult.put(result, UReportInfo.consumeInfo());
     }
 
     // -------------------------------------------------------------------------
@@ -176,13 +191,15 @@ public class UReportListener implements IReporter, ITestListener {
         List<Map<String, Object>> relations = new ArrayList<>();
 
         for (ITestResult result : allResults) {
+            Map<String, List<String>> runtimeInfo =
+                    infoByResult.getOrDefault(result, Collections.emptyMap());
             Map<String, Object> payload =
-                    buildTestPayload(result, buildId, config, configResults, retriedMethodKeys);
+                    buildTestPayload(result, buildId, config, configResults, retriedMethodKeys, runtimeInfo);
             testPayloads.add(payload);
 
             String uid = (String) payload.get("uid");
             if (config.saveRelations && seenUids.add(uid)) {
-                relations.add(buildRelationPayload(uid, result, config));
+                relations.add(buildRelationPayload(uid, result, config, runtimeInfo));
             }
         }
 
@@ -270,7 +287,8 @@ public class UReportListener implements IReporter, ITestListener {
             String buildId,
             UReportConfig config,
             List<ITestResult> configResults,
-            Set<String> retriedMethodKeys) {
+            Set<String> retriedMethodKeys,
+            Map<String, List<String>> runtimeInfo) {
 
         Method method = result.getMethod().getConstructorOrMethod().getMethod();
         UReport annotation = (method != null) ? method.getAnnotation(UReport.class) : null;
@@ -330,10 +348,12 @@ public class UReportListener implements IReporter, ITestListener {
         }
 
         // Info block
-        payload.put("info", buildInfo(result, annotation));
+        payload.put("info", buildInfo(result, annotation, runtimeInfo));
 
         // Steps
-        if (config.includeSteps) {
+        boolean testFailed = result.getStatus() == ITestResult.FAILURE;
+        boolean skipSteps = !config.includeSteps || (config.stepsOnFailOnly && !testFailed);
+        if (!skipSteps) {
             List<Map<String, Object>> setup = getConfigSteps(result, configResults, true);
             List<Map<String, Object>> teardown = getConfigSteps(result, configResults, false);
             List<Map<String, Object>> body = getBodySteps(result);
@@ -345,7 +365,8 @@ public class UReportListener implements IReporter, ITestListener {
         return payload;
     }
 
-    private Map<String, Object> buildInfo(ITestResult result, UReport annotation) {
+    private Map<String, Object> buildInfo(
+            ITestResult result, UReport annotation, Map<String, List<String>> runtimeInfo) {
         Map<String, Object> info = new LinkedHashMap<>();
 
         // Tags: union of @UReport.tags + TestNG groups
@@ -368,6 +389,10 @@ public class UReportListener implements IReporter, ITestListener {
 
         long duration = result.getEndMillis() - result.getStartMillis();
         info.put("duration", Math.max(duration, 0));
+
+        // Custom fields: @UReportMeta (static) + UReportInfo (runtime), auto-detect string vs list
+        Method method = result.getMethod().getConstructorOrMethod().getMethod();
+        info.putAll(collectCustomMeta(method, runtimeInfo));
 
         return info;
     }
@@ -408,7 +433,8 @@ public class UReportListener implements IReporter, ITestListener {
     }
 
     private Map<String, Object> buildRelationPayload(
-            String uid, ITestResult result, UReportConfig config) {
+            String uid, ITestResult result, UReportConfig config,
+            Map<String, List<String>> runtimeInfo) {
         Map<String, Object> rel = new LinkedHashMap<>();
         rel.put("uid", uid);
         rel.put("product", config.product);
@@ -431,6 +457,9 @@ public class UReportListener implements IReporter, ITestListener {
         if (annotation != null && annotation.teams().length > 0) {
             rel.put("teams", Arrays.asList(annotation.teams()));
         }
+
+        Map<String, Object> customs = collectCustomMeta(method, runtimeInfo);
+        if (!customs.isEmpty()) rel.put("customs", customs);
 
         return rel;
     }
@@ -471,6 +500,10 @@ public class UReportListener implements IReporter, ITestListener {
         if (annotation != null && annotation.teams().length > 0)
             info.put("teams", Arrays.asList(annotation.teams()));
         info.put("duration", 0L);
+
+        Method method = m.getConstructorOrMethod().getMethod();
+        info.putAll(collectCustomMeta(method, Collections.emptyMap()));
+
         return info;
     }
 
@@ -491,7 +524,49 @@ public class UReportListener implements IReporter, ITestListener {
             rel.put("components", Arrays.asList(annotation.components()));
         if (annotation != null && annotation.teams().length > 0)
             rel.put("teams", Arrays.asList(annotation.teams()));
+
+        Map<String, Object> customs = collectCustomMeta(method, Collections.emptyMap());
+        if (!customs.isEmpty()) rel.put("customs", customs);
+
         return rel;
+    }
+
+    /**
+     * Merges custom metadata from {@link UReportMeta} annotations (static) and
+     * {@link UReportInfo} runtime entries into a map suitable for insertion into
+     * {@code test.info} or {@code relation.customs}.
+     *
+     * <p>Auto-detect: a single accumulated value → plain String; two or more → List&lt;String&gt;.
+     * Reserved keys (tags, components, teams, duration, …) are silently skipped.
+     */
+    private Map<String, Object> collectCustomMeta(
+            Method method, Map<String, List<String>> runtimeInfo) {
+        // Accumulate all values per key in insertion order
+        Map<String, List<String>> accumulated = new LinkedHashMap<>();
+
+        // Static: @UReportMeta annotations
+        if (method != null) {
+            for (UReportMeta meta : method.getAnnotationsByType(UReportMeta.class)) {
+                if (RESERVED_INFO_KEYS.contains(meta.key())) continue;
+                accumulated.computeIfAbsent(meta.key(), k -> new ArrayList<>())
+                           .addAll(asList(meta.values()));
+            }
+        }
+
+        // Runtime: UReportInfo.add() entries
+        for (Map.Entry<String, List<String>> entry : runtimeInfo.entrySet()) {
+            if (RESERVED_INFO_KEYS.contains(entry.getKey())) continue;
+            accumulated.computeIfAbsent(entry.getKey(), k -> new ArrayList<>())
+                       .addAll(entry.getValue());
+        }
+
+        // Auto-detect: 1 value → String, 2+ → List<String>
+        Map<String, Object> result = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : accumulated.entrySet()) {
+            List<String> vals = entry.getValue();
+            result.put(entry.getKey(), vals.size() == 1 ? vals.get(0) : new ArrayList<>(vals));
+        }
+        return result;
     }
 
     private String resultKey(ITestResult result) {
