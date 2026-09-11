@@ -1,8 +1,11 @@
 package io.ureport.testng;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.util.Map;
 import java.util.Properties;
 
 /**
@@ -31,6 +34,7 @@ public class UReportConfig {
     public final boolean includeSteps;
     public final boolean stepsOnFailOnly;
     public final boolean autoDetectPlatform;
+    public final Map<String, String> customParams;
 
     public UReportConfig() {
         Properties props = loadProperties();
@@ -75,6 +79,19 @@ public class UReportConfig {
 
         String sof = get(props, "ureport.stepsOnFailOnly");
         stepsOnFailOnly = (sof == null) || Boolean.parseBoolean(sof);
+
+        customParams = parseCustomParams(get(props, "ureport.customParams"));
+    }
+
+    private Map<String, String> parseCustomParams(String json) {
+        if (json == null || json.isEmpty()) return null;
+        try {
+            ObjectMapper om = new ObjectMapper();
+            return om.readValue(json, new TypeReference<Map<String, String>>() {});
+        } catch (Exception e) {
+            System.err.println("[ureport-testng-reporter] Could not parse ureport.customParams as JSON: " + e.getMessage());
+            return null;
+        }
     }
 
     private Properties loadProperties() {

@@ -279,6 +279,7 @@ public class UReportListener implements IReporter, ITestListener {
         if (config.stage != null) payload.put("stage", config.stage);
         if (config.version != null) payload.put("version", config.version);
         payload.put("start_time", toIso(buildStart));
+        if (config.customParams != null && !config.customParams.isEmpty()) payload.put("extras", config.customParams);
         return payload;
     }
 
