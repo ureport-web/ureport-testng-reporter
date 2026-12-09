@@ -160,10 +160,13 @@ public void addToCartTest() throws Exception {
 
 | TestNG result | UReport status | `is_rerun` |
 |---|---|---|
-| PASS (no prior failure) | `PASS` | false |
-| PASS (method also failed in this run) | `RERUN_PASS` | true |
-| FAIL | `FAIL` | true if method also passed |
+| PASS (first attempt) | `PASS` | false |
+| PASS (a retry after a failed attempt) | `RERUN_PASS` | true |
+| FAIL (first attempt) | `FAIL` | false |
+| FAIL (a retry) | `FAIL` | true |
 | SKIP | `SKIP` | false |
+
+The first attempt of a method (same method and same parameters, earliest start) is never a rerun, even when a later attempt retried it.
 
 ## Publishing to Maven Central
 

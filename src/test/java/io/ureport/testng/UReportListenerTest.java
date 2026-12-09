@@ -22,6 +22,18 @@ class UReportListenerTest {
     }
 
     @Test
+    void failedAssertionInStep_markedFail_errorRethrown() {
+        // an assertion failure is an Error, not an Exception: it must still mark the step FAIL
+        assertThrows(AssertionError.class, () -> {
+            UReportSteps.step("Assert step", () -> { throw new AssertionError("expected 1 but was 2"); });
+        });
+
+        List<UReportSteps.StepRecord> steps = UReportSteps.consumeSteps();
+        assertEquals(1, steps.size());
+        assertEquals("FAIL", steps.get(0).status);
+    }
+
+    @Test
     void failingStep_markedFail_exceptionRethrown() {
         assertThrows(RuntimeException.class, () -> {
             UReportSteps.step("Bad step", () -> { throw new RuntimeException("boom"); });

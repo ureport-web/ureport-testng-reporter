@@ -48,16 +48,17 @@ public class UReportSteps {
 
     /**
      * Records a named step. If {@code action} throws, the step is marked {@code FAIL} and
-     * the exception is re-thrown so TestNG can mark the test as failed.
+     * the exception is re-thrown so TestNG can mark the test as failed. A failed assertion
+     * ({@code AssertionError}) is an {@code Error}, not an {@code Exception}, so it is caught too.
      */
     public static void step(String title, ThrowingRunnable action) throws Exception {
         long start = System.currentTimeMillis();
         String status = "PASS";
         try {
             action.run();
-        } catch (Exception e) {
+        } catch (Throwable t) {
             status = "FAIL";
-            throw e;
+            throw t;
         } finally {
             CURRENT_STEPS.get().add(new StepRecord(title, start, status));
         }

@@ -25,7 +25,9 @@ public class UReportApiClient {
     public UReportApiClient(String serverUrl, String apiToken) {
         this.serverUrl = serverUrl.replaceAll("/$", "");
         this.apiToken = apiToken;
-        this.httpClient = HttpClient.newHttpClient();
+        // HTTP/1.1 only: the default client offers an HTTP/2 upgrade on plain http, which a Node server such as
+        // UReport never answers, so every request to http://localhost would wait forever.
+        this.httpClient = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
         this.objectMapper = new ObjectMapper();
     }
 

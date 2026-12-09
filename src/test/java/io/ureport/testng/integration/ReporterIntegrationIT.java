@@ -42,6 +42,7 @@ class ReporterIntegrationIT {
         System.clearProperty("ureport.apiToken");
         System.clearProperty("ureport.product");
         System.clearProperty("ureport.type");
+        System.clearProperty("ureport.stepsOnFailOnly");
         System.clearProperty("ureport.saveRelations");
         System.clearProperty("ureport.batchSize");
         System.clearProperty("ureport.outputFile");
@@ -121,7 +122,9 @@ class ReporterIntegrationIT {
     }
 
     @Test
-    void defaultConfig_bodyStepsIncluded() {
+    void stepsOnFailOnlyFalse_bodyStepsIncluded() {
+        // the default is stepsOnFailOnly=true (steps only for failed tests), so a passing test needs it off
+        System.setProperty("ureport.stepsOnFailOnly", "false");
         runTestNG(SampleTest.class);
 
         Map<String, Object> test = findByUid(server.getAllSubmittedTests(), "TC-PASS-001");
@@ -136,7 +139,8 @@ class ReporterIntegrationIT {
     }
 
     @Test
-    void defaultConfig_setupAndTeardownStepsIncluded() {
+    void stepsOnFailOnlyFalse_setupAndTeardownStepsIncluded() {
+        System.setProperty("ureport.stepsOnFailOnly", "false");
         runTestNG(SampleTest.class);
 
         // passingTest has setUp + tearDown
@@ -188,6 +192,23 @@ class ReporterIntegrationIT {
 
         Map<String, Object> rerun = reruns.get(0);
         assertTrue((Boolean) rerun.get("is_rerun"));
+    }
+
+    @Test
+    void retry_firstFailedAttemptIsNotRerun() {
+        runTestNG(RetryTest.class);
+
+        List<Map<String, Object>> tests = server.getAllSubmittedTests();
+        List<Map<String, Object>> fails = tests.stream()
+                .filter(t -> "FAIL".equals(t.get("status")))
+                .collect(Collectors.toList());
+        assertEquals(1, fails.size(), "Expected the failed first attempt to be sent as one FAIL row");
+        assertFalse((Boolean) fails.get(0).get("is_rerun"), "The first attempt is not a rerun");
+
+        // The server takes the last result of a test by start time, then by insertion order: the failed
+        // first attempt must come before the retry, even when both start in the same millisecond.
+        List<String> order = tests.stream().map(t -> (String) t.get("status")).collect(Collectors.toList());
+        assertTrue(order.indexOf("FAIL") < order.indexOf("RERUN_PASS"), "attempts must be sent in the order they ran: " + order);
     }
 
     // -------------------------------------------------------------------------

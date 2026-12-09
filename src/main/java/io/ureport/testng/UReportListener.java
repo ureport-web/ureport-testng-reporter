@@ -20,13 +20,16 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static java.util.Arrays.asList;
 
@@ -81,6 +84,21 @@ public class UReportListener implements IReporter, ITestListener {
      */
     private final Set<String> listenerPassedKeys = ConcurrentHashMap.newKeySet();
 
+    /**
+     * The first attempt of each test invocation (same method and same parameters), found by start time
+     * in {@link #generateReport}. A first attempt is never a rerun, even when a later attempt retried it,
+     * so the failed attempt 0 of a test that passes on retry stays {@code FAIL} with {@code is_rerun=false}.
+     */
+    private final Set<ITestResult> firstAttempts = Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /**
+     * The order in which attempts finished, taken from the listener callbacks (they fire for every attempt, in
+     * order). Start times can be equal to the millisecond for a fast test and its retry, so they cannot tell
+     * the first attempt from the retry on their own.
+     */
+    private final Map<ITestResult, Long> finishOrder = new ConcurrentHashMap<>();
+    private final AtomicLong finishCounter = new AtomicLong();
+
     // -------------------------------------------------------------------------
     // ITestListener — capture steps on the test thread before the next test clears them
     // -------------------------------------------------------------------------
@@ -108,6 +126,7 @@ public class UReportListener implements IReporter, ITestListener {
     }
 
     private void captureSteps(ITestResult result) {
+        finishOrder.put(result, finishCounter.incrementAndGet());
         stepsByResult.put(result, UReportSteps.consumeSteps());
         infoByResult.put(result, UReportInfo.consumeInfo());
     }
@@ -168,6 +187,12 @@ public class UReportListener implements IReporter, ITestListener {
                 }
             }
         }
+
+        markFirstAttempts(allResults);
+
+        // Send the attempts in the order they ran. The server takes the last result of a test by start time and
+        // then by insertion order, and a fast test and its retry can start in the same millisecond.
+        allResults.sort(Comparator.comparingLong(r -> finishOrder.getOrDefault(r, Long.MAX_VALUE)));
 
         // Build start time — earliest test start, or now
         long buildStart = allResults.stream()
@@ -302,9 +327,11 @@ public class UReportListener implements IReporter, ITestListener {
         String status;
         boolean isRerun;
         int testStatus = result.getStatus();
+        // A retry is any attempt after the first of a method that was retried
+        boolean retriedAttempt = retriedMethodKeys.contains(key) && !firstAttempts.contains(result);
 
         if (testStatus == ITestResult.SUCCESS) {
-            if (retriedMethodKeys.contains(key)) {
+            if (retriedAttempt) {
                 status = "RERUN_PASS";
                 isRerun = true;
             } else {
@@ -314,14 +341,14 @@ public class UReportListener implements IReporter, ITestListener {
         } else if (testStatus == ITestResult.FAILURE
                 || testStatus == ITestResult.SUCCESS_PERCENTAGE_FAILURE) {
             status = "FAIL";
-            isRerun = retriedMethodKeys.contains(key);
+            isRerun = retriedAttempt;
         } else if (testStatus == ITestResult.SKIP
                 && result.wasRetried()
                 && result.getThrowable() != null) {
             // Retried failure: TestNG changes the status to SKIP when re-running a failed test.
-            // Treat as FAIL; mark is_rerun if the method key is known to be retried.
+            // Treat as FAIL; it is a rerun only when it is not the first attempt.
             status = "FAIL";
-            isRerun = retriedMethodKeys.contains(key);
+            isRerun = retriedAttempt;
         } else {
             status = "SKIP";
             isRerun = false;
@@ -568,6 +595,34 @@ public class UReportListener implements IReporter, ITestListener {
             result.put(entry.getKey(), vals.size() == 1 ? vals.get(0) : new ArrayList<>(vals));
         }
         return result;
+    }
+
+    /**
+     * Records the first attempt of every invocation: results of the same method with the same parameters,
+     * earliest start first (end time breaks a tie). The parameters keep data-provider invocations apart, so
+     * each of them has its own first attempt.
+     */
+    private void markFirstAttempts(List<ITestResult> results) {
+        Map<String, ITestResult> earliest = new LinkedHashMap<>();
+        for (ITestResult r : results) {
+            String invocation = resultKey(r) + Arrays.deepToString(r.getParameters());
+            ITestResult best = earliest.get(invocation);
+            if (best == null || startsBefore(r, best)) {
+                earliest.put(invocation, r);
+            }
+        }
+        firstAttempts.addAll(earliest.values());
+    }
+
+    /** Whether a started before b: by the order the listener saw them finish, else by start then end time */
+    private boolean startsBefore(ITestResult a, ITestResult b) {
+        Long orderA = finishOrder.get(a);
+        Long orderB = finishOrder.get(b);
+        if (orderA != null && orderB != null) {
+            return orderA < orderB;
+        }
+        return a.getStartMillis() < b.getStartMillis()
+                || (a.getStartMillis() == b.getStartMillis() && a.getEndMillis() < b.getEndMillis());
     }
 
     private String resultKey(ITestResult result) {

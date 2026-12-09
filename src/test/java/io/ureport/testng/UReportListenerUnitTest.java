@@ -151,6 +151,101 @@ class UReportListenerUnitTest {
     }
 
     @Test
+    void retry_firstAttemptIsNotRerun_laterAttemptsAre() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Set<String> retried = new HashSet<>(Set.of("com.example.T#flaky"));
+        // attempt 0 failed (TestNG reports a retried failure as SKIP with a throwable), attempt 1 passed
+        ITestResult first = mockResult("com.example.T", "flaky", ITestResult.FAILURE, new AssertionError("boom"));
+        ITestResult second = mockResult("com.example.T", "flaky", ITestResult.SUCCESS, null);
+        when(first.getStartMillis()).thenReturn(1_000L);
+        when(first.getEndMillis()).thenReturn(1_100L);
+        when(second.getStartMillis()).thenReturn(2_000L);
+        when(second.getEndMillis()).thenReturn(2_100L);
+        markFirstAttempts(List.of(second, first));
+
+        Map<String, Object> p1 = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, first, "build1", config, List.of(), retried, Map.of());
+        Map<String, Object> p2 = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, second, "build1", config, List.of(), retried, Map.of());
+        assertEquals("FAIL", p1.get("status"));
+        assertEquals(false, p1.get("is_rerun"));
+        assertEquals("RERUN_PASS", p2.get("status"));
+        assertEquals(true, p2.get("is_rerun"));
+    }
+
+    @Test
+    void retry_firstAttemptIsFoundByFinishOrder_whenStartTimesAreEqual() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Set<String> retried = new HashSet<>(Set.of("com.example.T#fast"));
+        ITestResult first = mockResult("com.example.T", "fast", ITestResult.FAILURE, new AssertionError("boom"));
+        ITestResult second = mockResult("com.example.T", "fast", ITestResult.SUCCESS, null);
+        // a fast test and its retry can start and end in the same millisecond
+        for (ITestResult r : List.of(first, second)) {
+            when(r.getStartMillis()).thenReturn(5_000L);
+            when(r.getEndMillis()).thenReturn(5_001L);
+        }
+        listener.onTestFailure(first);
+        listener.onTestSuccess(second);
+        // the passed result is listed first, as TestNG's passed set comes before the failed set
+        markFirstAttempts(List.of(second, first));
+
+        Map<String, Object> p1 = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, first, "build1", config, List.of(), retried, Map.of());
+        Map<String, Object> p2 = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, second, "build1", config, List.of(), retried, Map.of());
+        assertEquals(false, p1.get("is_rerun"));
+        assertEquals("RERUN_PASS", p2.get("status"));
+        assertEquals(true, p2.get("is_rerun"));
+    }
+
+    @Test
+    void retry_failedRetryIsRerunFail_whenEveryAttemptFails() throws Exception {
+        UReportConfig config = new UReportConfig();
+        Set<String> retried = new HashSet<>(Set.of("com.example.T#bad"));
+        ITestResult first = mockResult("com.example.T", "bad", ITestResult.FAILURE, new AssertionError("boom"));
+        ITestResult second = mockResult("com.example.T", "bad", ITestResult.FAILURE, new AssertionError("boom"));
+        when(first.getStartMillis()).thenReturn(1_000L);
+        when(second.getStartMillis()).thenReturn(2_000L);
+        markFirstAttempts(List.of(first, second));
+
+        Map<String, Object> p1 = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, first, "build1", config, List.of(), retried, Map.of());
+        Map<String, Object> p2 = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, second, "build1", config, List.of(), retried, Map.of());
+        assertEquals(false, p1.get("is_rerun"));
+        assertEquals("FAIL", p2.get("status"));
+        assertEquals(true, p2.get("is_rerun"));
+    }
+
+    @Test
+    void dataProviderInvocationsAreEachTheirOwnFirstAttempt() throws Exception {
+        UReportConfig config = new UReportConfig();
+        // one invocation failed and another passed, but nothing was retried: no rerun at all
+        Set<String> retried = new HashSet<>(Set.of("com.example.T#data"));
+        ITestResult failing = mockResult("com.example.T", "data", ITestResult.FAILURE, new AssertionError("boom"));
+        ITestResult passing = mockResult("com.example.T", "data", ITestResult.SUCCESS, null);
+        when(failing.getParameters()).thenReturn(new Object[] {"a"});
+        when(passing.getParameters()).thenReturn(new Object[] {"b"});
+        when(failing.getStartMillis()).thenReturn(1_000L);
+        when(passing.getStartMillis()).thenReturn(2_000L);
+        markFirstAttempts(List.of(failing, passing));
+
+        Map<String, Object> pf = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, failing, "build1", config, List.of(), retried, Map.of());
+        Map<String, Object> pp = (Map<String, Object>) buildTestPayloadMethod.invoke(
+                listener, passing, "build1", config, List.of(), retried, Map.of());
+        assertEquals(false, pf.get("is_rerun"));
+        assertEquals("PASS", pp.get("status"));
+        assertEquals(false, pp.get("is_rerun"));
+    }
+
+    private void markFirstAttempts(List<ITestResult> results) throws Exception {
+        Method m = UReportListener.class.getDeclaredMethod("markFirstAttempts", List.class);
+        m.setAccessible(true);
+        m.invoke(listener, results);
+    }
+
+    @Test
     void statusMapping_failure_isFail() throws Exception {
         UReportConfig config = new UReportConfig();
         Throwable t = new AssertionError("expected true but was false");
